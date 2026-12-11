@@ -116,6 +116,7 @@ class Engine:
         options: dict[str, str | int | float | bool] | None = None,
         file_based: bool = True,
         file: str | Path | None = None,
+        auto_clean: bool = True,
         **kwargs: dict[str, Any],
     ):
         """Create an Engine and configure its DuckDB connection.
@@ -131,6 +132,7 @@ class Engine:
         """
         self.file_based: bool = file_based
         self.file: str | Path | None = file
+        self.auto_clean: bool = auto_clean
 
         temp_folder: Path = Path(tempfile.gettempdir()) / "io_engine_temp"
         temp_folder.mkdir(parents=True, exist_ok=True)
@@ -212,11 +214,14 @@ class Engine:
                 recursive=True,
                 remove_empty_dirs=True,
                 n_jobs=Engine.parallelism,
+                suppress_warnings=True,
+                suppress_errors=True,
             )
             if removed_files:
                 self.logger.debug(f"Cleaned temp folder: Removed {removed_files} files from '{temp_folder}'")
 
-        th.Thread(target=fn_clean, daemon=True).start()
+        if self.auto_clean:
+            th.Thread(target=fn_clean, daemon=True).start()
         self.engine = self
         self.loaded_extensions: dict[str | tuple[str, str], bool] = {}
         self._ensure_extensions(extensions)
@@ -353,6 +358,17 @@ class Engine:
         """Close the DuckDB connection and remove its temporary database file, if any."""
         try:
             if self.connection is not None:
+                if self.auto_clean:
+                    list_tables = self.connection.sql("""
+                    SELECT table_catalog, table_schema, table_name
+                    FROM information_schema.tables
+                    WHERE table_type = 'BASE TABLE'
+                    ORDER BY table_catalog, table_schema, table_name;""").toPandas()
+                    for table in list_tables["table_name"]:
+                        try:
+                            self.connection.sql(f"DROP TABLE IF EXISTS {table} CASCADE")
+                        except Exception as e:
+                            pass
                 self.connection.close()
                 self.connection = None
                 self.engine = None
@@ -730,8 +746,6 @@ class Engine:
         sql_query = db_params.get("query", [None])[0]
 
         if db_scheme == "sqlite":
-            self._ensure_sqlite()
-
             # sqlite:////path/to.db
             sqlite_path = db_parsed.path
             if os.name == "nt" and sqlite_path.startswith("/"):

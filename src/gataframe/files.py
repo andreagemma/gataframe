@@ -38,35 +38,35 @@ def clean_folder(
     remove_empty_dirs: bool = True,
     n_jobs: int | None = -1,
     batch_size: int = 5000,
+    suppress_warnings: bool = True,
+    suppress_errors: bool = True,
 ) -> int:
     """Clean folder.
 
     Args:
-        root: TODO describe root.
-        age: TODO describe age.
-        unit: TODO describe unit.
-        time_type: TODO describe time_type.
-        recursive: TODO describe recursive.
-        remove_empty_dirs: TODO describe remove_empty_dirs.
-        n_jobs: TODO describe n_jobs.
-        batch_size: TODO describe batch_size.
+        root: Directory to scan for files to remove.
+        age: Minimum file age for removal, expressed in ``unit``.
+        unit: Time unit used for ``age``.
+        time_type: File timestamp used to determine age: modification, access,
+            or creation time (where supported; otherwise the platform's
+            metadata-change time).
+        recursive: Whether to scan nested directories.
+        remove_empty_dirs: Whether to remove directories left empty by cleanup.
+        n_jobs: Number of parallel workers; ``None``, ``0``, or ``1`` selects
+            sequential cleanup, while other values are passed to joblib.
+        batch_size: Number of files per parallel deletion batch; ignored during
+            sequential cleanup.
+        suppress_warnings: Whether to suppress warnings for fallback or
+            suppressed cleanup errors.
+        suppress_errors: Whether to return ``0`` instead of propagating an
+            exception raised during cleanup.
 
     Returns:
-        TODO describe return value.
+        Number of files removed. Directories are not included in this count.
 
     """
-    if n_jobs is None or n_jobs in (0, 1):
-        return _clean_folder(
-            root=root, age=age, unit=unit, time_type=time_type, recursive=recursive, remove_empty_dirs=remove_empty_dirs
-        )
-    else:
-        try:
-            import joblib  # pyright: ignore[reportMissingTypeStubs, reportMissingImports, reportUnusedImport]
-        except ImportError:
-            warnings.warn(
-                "joblib is not installed, falling back to single-threaded cleanup. Install joblib for faster performance.",
-                UserWarning,
-            )
+    try:
+        if n_jobs is None or n_jobs in (0, 1):
             return _clean_folder(
                 root=root,
                 age=age,
@@ -75,16 +75,39 @@ def clean_folder(
                 recursive=recursive,
                 remove_empty_dirs=remove_empty_dirs,
             )
-        return _clean_folder_parallel(
-            root=root,
-            age=age,
-            unit=unit,
-            time_type=time_type,
-            recursive=recursive,
-            remove_empty_dirs=remove_empty_dirs,
-            n_jobs=n_jobs,
-            batch_size=batch_size,
-        )
+        else:
+            try:
+                import joblib  # pyright: ignore[reportMissingTypeStubs, reportMissingImports, reportUnusedImport]
+            except ImportError:
+                if not suppress_warnings:
+                    warnings.warn(
+                        "joblib is not installed, falling back to single-threaded cleanup. Install joblib for faster performance.",
+                        UserWarning,
+                    )
+                return _clean_folder(
+                    root=root,
+                    age=age,
+                    unit=unit,
+                    time_type=time_type,
+                    recursive=recursive,
+                    remove_empty_dirs=remove_empty_dirs,
+                )
+            return _clean_folder_parallel(
+                root=root,
+                age=age,
+                unit=unit,
+                time_type=time_type,
+                recursive=recursive,
+                remove_empty_dirs=remove_empty_dirs,
+                n_jobs=n_jobs,
+                batch_size=batch_size,
+            )
+    except Exception as e:
+        if not suppress_errors:
+            raise
+        if not suppress_warnings:
+            warnings.warn(f"Error cleaning folder '{root}': {e}", UserWarning)
+        return 0
 
 
 def _clean_folder(
@@ -120,7 +143,7 @@ def _clean_folder(
         """Scan.
 
         Args:
-            dir_path: TODO describe dir_path.
+            dir_path: Directory whose entries are being checked for cleanup.
 
         """
         nonlocal deleted

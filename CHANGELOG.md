@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 - Expanded the API reference to cover the package-level helpers, engine methods,
   GataFrame methods and properties, and exported schema models.
 
+## 0.1.10
+
+- Bumped package/build version from `0.1.9` to `0.1.10`.
+
 ## 0.1.8
 
 - Fix error with duckdb>2
